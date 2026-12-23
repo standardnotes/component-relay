@@ -8,6 +8,7 @@ import { ScrollContainerOptions, ScrollContainerRegistration } from './ScrollCon
 export type { CaretHandler, CaretRegistration } from './CaretTracker';
 export type { CodeMirrorEditor } from './codeMirrorCaret';
 export type { ScrollContainerOptions, ScrollContainerRegistration } from './ScrollContainer';
+export type { LocalizationOptions } from './Localization';
 export default class ComponentRelay {
     static createTextareaCaretHandler: typeof createTextareaCaretHandler;
     static createCodeMirrorCaretHandler: typeof createCodeMirrorCaretHandler;
@@ -32,6 +33,7 @@ export default class ComponentRelay {
     private scrollContainerRegistration?;
     private options;
     private params;
+    private readonly localization?;
     constructor(params: ComponentRelayParams);
     deinit(): void;
     private registerMessageHandler;
@@ -47,6 +49,8 @@ export default class ComponentRelay {
     private registerMouseEventListeners;
     private handleMessage;
     private onReady;
+    private notifyLocaleChange;
+    private notifyLocaleCallback;
     /**
      * Gets the component UUID.
      */
@@ -88,6 +92,10 @@ export default class ComponentRelay {
      * Gets the current environment where the component is running.
      */
     get environment(): string | undefined;
+    /**
+     * Gets the current locale supplied by the host application.
+     */
+    get locale(): string | undefined;
     /**
      * Streams a collection of Items, filtered by content type.
      * New items are passed to the callback as they come.

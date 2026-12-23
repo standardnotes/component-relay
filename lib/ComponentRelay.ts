@@ -20,15 +20,21 @@ import { CaretHandler, CaretRegistration, CaretRestoration, CaretTracker } from 
 import { createTextareaCaretHandler } from './textareaCaret'
 import { createCodeMirrorCaretHandler } from './codeMirrorCaret'
 import { ScrollContainer, ScrollContainerOptions, ScrollContainerRegistration } from './ScrollContainer'
+import { DEFAULT_LOCALE, Localization, LOCALE_CHANGE_TIMEOUT_MS } from './Localization'
 import { c } from 'ttag'
 
 export type { CaretHandler, CaretRegistration } from './CaretTracker'
 export type { CodeMirrorEditor } from './codeMirrorCaret'
 export type { ScrollContainerOptions, ScrollContainerRegistration } from './ScrollContainer'
+export type { LocalizationOptions } from './Localization'
 
 const DEFAULT_COALLESED_SAVING_DELAY = 250
 
-type CaretMessageData = MessageData & {
+type RelayMessageData = MessageData & {
+  locale?: string
+}
+
+type CaretMessageData = RelayMessageData & {
   caretOffset?: number
   restoreCaret?: boolean
 }
@@ -61,6 +67,7 @@ export default class ComponentRelay {
   }
   private options: ComponentRelayOptions
   private params: Omit<ComponentRelayParams, 'options'>
+  private readonly localization?: Localization
 
   constructor(params: ComponentRelayParams) {
     if (!params || !params.targetWindow) {
@@ -84,12 +91,16 @@ export default class ComponentRelay {
     Logger.enabled = this.options.debug ?? false
 
     this.contentWindow = params.targetWindow
+    if (params.localization) {
+      this.localization = new Localization(this.contentWindow, params.localization)
+    }
     this.registerMessageHandler()
     this.registerKeyboardEventListeners()
     this.registerMouseEventListeners()
   }
 
   public deinit(): void {
+    this.localization?.dispose()
     this.caretTracker?.dispose()
     this.caretTracker = undefined
     this.caretRestoration = undefined
@@ -104,8 +115,11 @@ export default class ComponentRelay {
     this.sentMessages = []
     this.lastStreamedItem = undefined
     this.pendingSaveItems = undefined
+    clearTimeout(this.pendingSaveTimeout)
     this.pendingSaveTimeout = undefined
     this.pendingSaveParams = undefined
+    this.concernTimeouts.forEach((timeout) => clearTimeout(timeout))
+    this.concernTimeouts = []
 
     this.scrollContainer?.dispose()
     this.scrollContainer = undefined
@@ -171,7 +185,7 @@ export default class ComponentRelay {
         return
       }
 
-      this.handleMessage(parsedData)
+      void this.handleMessage(parsedData)
     }
 
     /**
@@ -262,19 +276,23 @@ export default class ComponentRelay {
     this.contentWindow.addEventListener('click', this.clickEventListener, false)
   }
 
-  private handleMessage(payload: MessagePayload) {
+  private async handleMessage(payload: MessagePayload) {
     switch (payload.action) {
       case ComponentAction.ComponentRegistered:
         this.component.sessionKey = payload.sessionKey
         if (payload.componentData) {
           this.component.data = payload.componentData
         }
-        this.onReady(payload.data)
+        await this.onReady(payload.data as RelayMessageData)
         Logger.info('Component successfully registered with payload:', payload)
         break
 
       case ComponentAction.ActivateThemes:
         this.activateThemes(payload.data.themes)
+        break
+
+      case ComponentAction.LocaleChanged:
+        await this.notifyLocaleChange((payload.data as RelayMessageData).locale ?? DEFAULT_LOCALE)
         break
 
       case ComponentAction.ScrollToEnd:
@@ -311,7 +329,8 @@ export default class ComponentRelay {
     }
   }
 
-  private onReady(data: CaretMessageData) {
+  private async onReady(data: CaretMessageData) {
+    const component = this.component
     this.component.environment = data.environment
     this.component.platform = data.platform
     this.component.uuid = data.uuid
@@ -331,6 +350,12 @@ export default class ComponentRelay {
       (data as { handlesScrollToEndShortcut?: boolean }).handlesScrollToEndShortcut === true
     this.activateScrollContainer()
 
+    await this.notifyLocaleChange(data.locale ?? DEFAULT_LOCALE)
+
+    if (this.component !== component) {
+      return
+    }
+
     for (const message of this.messageQueue) {
       this.postMessage(message.action as ComponentAction, message.data, message.callback)
     }
@@ -346,6 +371,34 @@ export default class ComponentRelay {
 
     if (this.params.onReady) {
       this.params.onReady()
+    }
+  }
+
+  private async notifyLocaleChange(locale: string): Promise<void> {
+    if (locale === this.component.locale) {
+      return
+    }
+
+    this.component.locale = locale
+    await Promise.all([this.localization?.activate(locale), this.notifyLocaleCallback(locale)])
+  }
+
+  private async notifyLocaleCallback(locale: string): Promise<void> {
+    if (!this.params.onLocaleChange) {
+      return
+    }
+
+    let timeout: ReturnType<typeof setTimeout> | undefined
+    try {
+      const callback = this.params.onLocaleChange(locale)
+      const deadline = new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => reject(new Error('Locale callback timed out')), LOCALE_CHANGE_TIMEOUT_MS)
+      })
+      await Promise.race([callback, deadline])
+    } catch (error) {
+      Logger.error(`Unable to finish locale setup for '${locale}'`, error)
+    } finally {
+      clearTimeout(timeout)
     }
   }
 
@@ -546,6 +599,13 @@ export default class ComponentRelay {
    */
   public get environment(): string | undefined {
     return this.component.environment
+  }
+
+  /**
+   * Gets the current locale supplied by the host application.
+   */
+  public get locale(): string | undefined {
+    return this.component.locale
   }
 
   /**

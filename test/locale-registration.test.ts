@@ -14,11 +14,16 @@ describe('Component Relay locale registration', () => {
 
   afterEach(() => {
     relay.deinit()
+    document.querySelectorAll('.custom-theme').forEach((link) => link.remove())
     jest.useRealTimers()
     jest.restoreAllMocks()
   })
 
-  function register(onLocaleChange?: (locale: string) => void | Promise<void>, localization?: LocalizationOptions) {
+  function register(
+    onLocaleChange?: (locale: string) => void | Promise<void>,
+    localization?: LocalizationOptions,
+    activeThemeUrls?: string[],
+  ) {
     let markReady!: () => void
     const ready = new Promise<void>((resolve) => {
       markReady = resolve
@@ -39,7 +44,7 @@ describe('Component Relay locale registration', () => {
         data: {
           action: ComponentAction.ComponentRegistered,
           sessionKey: 'locale-test',
-          data: { locale: 'pt_BR' },
+          data: { locale: 'pt_BR', activeThemeUrls },
         },
       }),
     )
@@ -71,6 +76,48 @@ describe('Component Relay locale registration', () => {
 
     expectRegistrationFinished()
     expect(logError).not.toHaveBeenCalled()
+  })
+
+  it('keeps messages in order when some are sent while waiting for the locale', async () => {
+    let finish!: () => void
+    const catalog = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const { ready } = register(() => catalog)
+
+    relay.clearComponentData()
+    expect(postMessage).not.toHaveBeenCalled()
+
+    finish()
+    await ready
+
+    expect(postMessage.mock.calls.map(([message]) => message.action)).toEqual([
+      ComponentAction.StreamContextItem,
+      ComponentAction.SetComponentData,
+      ComponentAction.ThemesActivated,
+    ])
+  })
+
+  it('keeps a theme change received while waiting for the locale', async () => {
+    let finish!: () => void
+    const catalog = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const themeUrls = () =>
+      Array.from(document.querySelectorAll<HTMLLinkElement>('.custom-theme')).map((link) => link.href)
+    const { ready } = register(() => catalog, undefined, ['https://themes.test/initial.css'])
+    expect(themeUrls()).toEqual(['https://themes.test/initial.css'])
+
+    window.dispatchEvent(
+      new MessageEvent('message', {
+        origin: window.location.origin,
+        data: { action: ComponentAction.ActivateThemes, data: { themes: ['https://themes.test/changed.css'] } },
+      }),
+    )
+    finish()
+    await ready
+
+    expect(themeUrls()).toEqual(['https://themes.test/changed.css'])
   })
 
   it('finishes registration if the locale callback rejects', async () => {

@@ -14,6 +14,9 @@ describe('Component Relay catalog loading', () => {
     contexts: { 'Test.Label': { Language: ['Idioma'] } },
   }
   const catalogResponse = () => ({ ok: true, json: async () => portugueseCatalog })
+  /** Like a real fetch, stays pending until its signal is aborted. */
+  const pendingUntilAborted = (_url: string, { signal }: { signal: AbortSignal }) =>
+    new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('Aborted'))))
 
   beforeEach(() => {
     fetch.mockReset()
@@ -93,7 +96,7 @@ describe('Component Relay catalog loading', () => {
 
   it('falls back even if the request never settles', async () => {
     jest.useFakeTimers()
-    fetch.mockReturnValue(new Promise(() => undefined))
+    fetch.mockImplementation(pendingUntilAborted)
     const activation = localization.activate('pt_BR')
 
     jest.advanceTimersByTime(LOCALE_CHANGE_TIMEOUT_MS)
@@ -104,7 +107,7 @@ describe('Component Relay catalog loading', () => {
   })
 
   it('does not apply anything when the editor is disposed during loading', async () => {
-    fetch.mockReturnValue(new Promise(() => undefined))
+    fetch.mockImplementation(pendingUntilAborted)
 
     const activation = localization.activate('pt_BR')
     localization.dispose()

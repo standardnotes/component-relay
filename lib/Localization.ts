@@ -15,18 +15,15 @@ export type LocalizationOptions = {
 }
 
 export class Localization {
-  private readonly loadedLocales = new Set<string>()
+  private readonly loadedLocales = new Set<string>([DEFAULT_LOCALE])
   private readonly runtimes: LocalizationOptions['ttag'][]
   private request?: AbortController
   private readonly catalogsBaseUrl: string
 
   constructor(private readonly targetWindow: Window, private readonly options: LocalizationOptions) {
     this.catalogsBaseUrl = (options.catalogsBaseUrl ?? 'dist/locales').replace(/\/+$/, '')
-    // The relay can be bundled separately; keep its own messages in the same locale as the editor.
-    this.runtimes = [options.ttag]
-    if (options.ttag.useLocale !== relayTtag.useLocale) {
-      this.runtimes.push(relayTtag)
-    }
+    // The relay bundles its own copy of ttag; keep its messages in the same locale as the editor.
+    this.runtimes = [options.ttag, relayTtag]
     this.runtimes.forEach((ttag) => ttag.setDefaultLang(DEFAULT_LOCALE))
   }
 
@@ -41,26 +38,17 @@ export class Localization {
     const request = new AbortController()
     this.request = request
 
-    let activeLocale = DEFAULT_LOCALE
-    try {
-      if (locale !== DEFAULT_LOCALE && !this.loadedLocales.has(locale)) {
-        if (!/^[a-z0-9]+(?:[_-][a-z0-9]+)*$/i.test(locale)) {
-          throw new Error('Invalid locale identifier')
-        }
-
+    let activeLocale = locale
+    if (!this.loadedLocales.has(locale)) {
+      try {
         const catalog = await this.loadCatalog(locale, request)
-        if (this.request !== request) {
-          return
-        }
-
         this.runtimes.forEach((ttag) => ttag.addLocale(locale, catalog))
         this.loadedLocales.add(locale)
-      }
-
-      activeLocale = locale
-    } catch (error) {
-      if (this.request === request) {
-        Logger.error(`Unable to load locale '${locale}', falling back to ${DEFAULT_LOCALE}`, error)
+      } catch (error) {
+        activeLocale = DEFAULT_LOCALE
+        if (this.request === request) {
+          Logger.error(`Unable to load locale '${locale}', falling back to ${DEFAULT_LOCALE}`, error)
+        }
       }
     }
 
@@ -79,27 +67,20 @@ export class Localization {
   }
 
   private async loadCatalog(locale: string, request: AbortController): Promise<LocaleData> {
+    if (!/^[a-z0-9]+(?:[_-][a-z0-9]+)*$/i.test(locale)) {
+      throw new Error('Invalid locale identifier')
+    }
+
     const url = `${this.catalogsBaseUrl}/${locale}.json`
-    const { signal } = request
     const timeout = setTimeout(() => request.abort(), LOCALE_CHANGE_TIMEOUT_MS)
-
-    let cancel!: () => void
-    const aborted = new Promise<never>((_, reject) => {
-      cancel = () => reject(new Error('Locale catalog request aborted'))
-      signal.addEventListener('abort', cancel, { once: true })
-    })
-
     try {
-      const catalog = this.targetWindow.fetch(url, { signal }).then((response) => {
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`)
-        }
-        return response.json() as Promise<LocaleData>
-      })
-      return await Promise.race([catalog, aborted])
+      const response = await this.targetWindow.fetch(url, { signal: request.signal })
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`)
+      }
+      return await response.json()
     } finally {
       clearTimeout(timeout)
-      signal.removeEventListener('abort', cancel)
     }
   }
 }

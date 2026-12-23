@@ -279,11 +279,10 @@ export default class ComponentRelay {
   private async handleMessage(payload: MessagePayload) {
     switch (payload.action) {
       case ComponentAction.ComponentRegistered:
-        this.component.sessionKey = payload.sessionKey
         if (payload.componentData) {
           this.component.data = payload.componentData
         }
-        await this.onReady(payload.data as RelayMessageData)
+        await this.onReady(payload.data as RelayMessageData, payload.sessionKey)
         Logger.info('Component successfully registered with payload:', payload)
         break
 
@@ -329,7 +328,7 @@ export default class ComponentRelay {
     }
   }
 
-  private async onReady(data: CaretMessageData) {
+  private async onReady(data: CaretMessageData, sessionKey?: string) {
     const component = this.component
     this.component.environment = data.environment
     this.component.platform = data.platform
@@ -350,11 +349,21 @@ export default class ComponentRelay {
       (data as { handlesScrollToEndShortcut?: boolean }).handlesScrollToEndShortcut === true
     this.activateScrollContainer()
 
-    await this.notifyLocaleChange(data.locale ?? DEFAULT_LOCALE)
+    // Applied before waiting for the locale so a theme change received in the meantime isn't overwritten
+    this.activateThemes(data.activeThemeUrls || [])
+
+    // Editors that don't handle locales finish registering synchronously
+    const localeReady = this.notifyLocaleChange(data.locale ?? DEFAULT_LOCALE)
+    if (localeReady) {
+      await localeReady
+    }
 
     if (this.component !== component) {
       return
     }
+
+    // Messages are queued until the session key is set, so anything sent while waiting keeps its order
+    this.component.sessionKey = sessionKey
 
     for (const message of this.messageQueue) {
       this.postMessage(message.action as ComponentAction, message.data, message.callback)
@@ -364,8 +373,6 @@ export default class ComponentRelay {
 
     Logger.info('Data passed to onReady:', data)
 
-    this.activateThemes(data.activeThemeUrls || [])
-
     // After activateThemes is done, we want to send a message with the ThemesActivated action.
     this.postMessage(ComponentAction.ThemesActivated, {})
 
@@ -374,13 +381,16 @@ export default class ComponentRelay {
     }
   }
 
-  private async notifyLocaleChange(locale: string): Promise<void> {
+  /** Returns a promise only when there is locale work to wait for. */
+  private notifyLocaleChange(locale: string): Promise<unknown> | undefined {
     if (locale === this.component.locale) {
       return
     }
 
     this.component.locale = locale
-    await Promise.all([this.localization?.activate(locale), this.notifyLocaleCallback(locale)])
+    if (this.localization || this.params.onLocaleChange) {
+      return Promise.all([this.localization?.activate(locale), this.notifyLocaleCallback(locale)])
+    }
   }
 
   private async notifyLocaleCallback(locale: string): Promise<void> {

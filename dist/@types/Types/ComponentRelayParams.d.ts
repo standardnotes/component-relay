@@ -21,8 +21,7 @@ export declare type ComponentRelayParams = {
     localization?: LocalizationOptions;
     /**
      * A callback that is executed after the host locale has been received, independently of catalog loading.
-     * During registration, the relay waits up to five seconds for this callback before continuing.
-     * A callback failure does not prevent the component from becoming ready.
+     * The relay doesn't wait for this callback, and a failure does not prevent the component from becoming ready.
      */
     onLocaleChange?: (locale: string) => void | Promise<void>;
     handleRequestForContentHeight: () => number | undefined;

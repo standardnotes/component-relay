@@ -20,7 +20,7 @@ import { CaretHandler, CaretRegistration, CaretRestoration, CaretTracker } from 
 import { createTextareaCaretHandler } from './textareaCaret'
 import { createCodeMirrorCaretHandler } from './codeMirrorCaret'
 import { ScrollContainer, ScrollContainerOptions, ScrollContainerRegistration } from './ScrollContainer'
-import { DEFAULT_LOCALE, Localization, LOCALE_CHANGE_TIMEOUT_MS } from './Localization'
+import { DEFAULT_LOCALE, Localization } from './Localization'
 import { c } from 'ttag'
 
 export type { CaretHandler, CaretRegistration } from './CaretTracker'
@@ -185,7 +185,7 @@ export default class ComponentRelay {
         return
       }
 
-      void this.handleMessage(parsedData)
+      this.handleMessage(parsedData)
     }
 
     /**
@@ -276,13 +276,14 @@ export default class ComponentRelay {
     this.contentWindow.addEventListener('click', this.clickEventListener, false)
   }
 
-  private async handleMessage(payload: MessagePayload) {
+  private handleMessage(payload: MessagePayload) {
     switch (payload.action) {
       case ComponentAction.ComponentRegistered:
+        this.component.sessionKey = payload.sessionKey
         if (payload.componentData) {
           this.component.data = payload.componentData
         }
-        await this.onReady(payload.data as RelayMessageData, payload.sessionKey)
+        this.onReady(payload.data)
         Logger.info('Component successfully registered with payload:', payload)
         break
 
@@ -291,7 +292,7 @@ export default class ComponentRelay {
         break
 
       case ComponentAction.LocaleChanged:
-        await this.notifyLocaleChange((payload.data as RelayMessageData).locale ?? DEFAULT_LOCALE)
+        void this.notifyLocaleChange((payload.data as RelayMessageData).locale ?? DEFAULT_LOCALE)
         break
 
       case ComponentAction.ScrollToEnd:
@@ -328,8 +329,7 @@ export default class ComponentRelay {
     }
   }
 
-  private async onReady(data: CaretMessageData, sessionKey?: string) {
-    const component = this.component
+  private onReady(data: CaretMessageData) {
     this.component.environment = data.environment
     this.component.platform = data.platform
     this.component.uuid = data.uuid
@@ -349,21 +349,8 @@ export default class ComponentRelay {
       (data as { handlesScrollToEndShortcut?: boolean }).handlesScrollToEndShortcut === true
     this.activateScrollContainer()
 
-    // Applied before waiting for the locale so a theme change received in the meantime isn't overwritten
-    this.activateThemes(data.activeThemeUrls || [])
-
-    // Editors that don't handle locales finish registering synchronously
-    const localeReady = this.notifyLocaleChange(data.locale ?? DEFAULT_LOCALE)
-    if (localeReady) {
-      await localeReady
-    }
-
-    if (this.component !== component) {
-      return
-    }
-
-    // Messages are queued until the session key is set, so anything sent while waiting keeps its order
-    this.component.sessionKey = sessionKey
+    // Not awaited: translations are applied when they arrive so they never delay loading the note
+    void this.notifyLocaleChange(data.locale ?? DEFAULT_LOCALE)
 
     for (const message of this.messageQueue) {
       this.postMessage(message.action as ComponentAction, message.data, message.callback)
@@ -373,6 +360,8 @@ export default class ComponentRelay {
 
     Logger.info('Data passed to onReady:', data)
 
+    this.activateThemes(data.activeThemeUrls || [])
+
     // After activateThemes is done, we want to send a message with the ThemesActivated action.
     this.postMessage(ComponentAction.ThemesActivated, {})
 
@@ -381,34 +370,18 @@ export default class ComponentRelay {
     }
   }
 
-  /** Returns a promise only when there is locale work to wait for. */
-  private notifyLocaleChange(locale: string): Promise<unknown> | undefined {
+  private async notifyLocaleChange(locale: string): Promise<void> {
     if (locale === this.component.locale) {
       return
     }
 
     this.component.locale = locale
-    if (this.localization || this.params.onLocaleChange) {
-      return Promise.all([this.localization?.activate(locale), this.notifyLocaleCallback(locale)])
-    }
-  }
+    void this.localization?.activate(locale)
 
-  private async notifyLocaleCallback(locale: string): Promise<void> {
-    if (!this.params.onLocaleChange) {
-      return
-    }
-
-    let timeout: ReturnType<typeof setTimeout> | undefined
     try {
-      const callback = this.params.onLocaleChange(locale)
-      const deadline = new Promise<never>((_, reject) => {
-        timeout = setTimeout(() => reject(new Error('Locale callback timed out')), LOCALE_CHANGE_TIMEOUT_MS)
-      })
-      await Promise.race([callback, deadline])
+      await this.params.onLocaleChange?.(locale)
     } catch (error) {
       Logger.error(`Unable to finish locale setup for '${locale}'`, error)
-    } finally {
-      clearTimeout(timeout)
     }
   }
 

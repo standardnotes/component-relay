@@ -50,7 +50,6 @@ export default class ComponentRelay {
     private handleMessage;
     private onReady;
     private notifyLocaleChange;
-    private notifyLocaleCallback;
     /**
      * Gets the component UUID.
      */

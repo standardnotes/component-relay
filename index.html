@@ -78,6 +78,11 @@
 <span style="color: #800000">&lt;script</span><span style="color: #000000FF"> </span><span style="color: #FF0000">type</span><span style="color: #000000FF">=</span><span style="color: #0000FF">&quot;text/javascript&quot;</span><span style="color: #000000FF"> </span><span style="color: #FF0000">src</span><span style="color: #000000FF">=</span><span style="color: #0000FF">&quot;dist/dist.js&quot;</span><span style="color: #800000">&gt;&lt;/script&gt;</span>
 <span style="color: #000000">...</span>
 </code></pre>
+				<a href="#localized-editors" id="localized-editors" style="color: inherit; text-decoration: none;">
+					<h2>Localized editors</h2>
+				</a>
+				<p>Pass <code>localization: { ttag, catalogsBaseUrl, onLocaleApplied }</code> when constructing a relay. Editor Kit accepts the same option. Pass the same <code>ttag</code> instance the editor uses for its strings so both the UI and relay warnings use the active catalog.</p>
+				<p>The relay loads <code>&lt;locale&gt;.json</code> from <code>catalogsBaseUrl</code> (default: <code>dist/locales</code>, relative to the editor document). It caches successful loads and falls back to the source language (<code>en_US</code>) if a catalog is missing, invalid, or takes longer than five seconds. Loading a catalog never delays the note, so the editor can render before its translations arrive. <code>onLocaleApplied</code> receives the locale that was actually activated; use it to refresh any translated UI that&#39;s already rendered. Use <code>onLocaleChange</code> instead if you need to observe the locale requested by the host or implement your own loader.</p>
 				<a href="#tests" id="tests" style="color: inherit; text-decoration: none;">
 					<h2>Tests</h2>
 				</a>

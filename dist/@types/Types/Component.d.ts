@@ -6,6 +6,7 @@ export declare type Component = {
     sessionKey?: string;
     environment?: string;
     platform?: string;
+    locale?: string;
     isMobile?: boolean;
     /** Whether the host scrolls to the end on its shortcut, which older hosts and some users don't */
     hostHandlesScrollToEndShortcut?: boolean;

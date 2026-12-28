@@ -24,6 +24,12 @@ Import the file `dist/dist.js` in your HTML file. For example:
 ...
 ```
 
+## Localized editors
+
+Pass `localization: { ttag, catalogsBaseUrl, onLocaleApplied }` when constructing a relay. Editor Kit accepts the same option. Pass the same `ttag` instance the editor uses for its strings so both the UI and relay warnings use the active catalog.
+
+The relay loads `<locale>.json` from `catalogsBaseUrl` (default: `dist/locales`, relative to the editor document). It caches successful loads and falls back to the source language (`en_US`) if a catalog is missing, invalid, or takes longer than five seconds. Loading a catalog never delays the note, so the editor can render before its translations arrive. `onLocaleApplied` receives the locale that was actually activated; use it to refresh any translated UI that's already rendered. Use `onLocaleChange` instead if you need to observe the locale requested by the host or implement your own loader.
+
 ## Tests
 
 The `component-relay` uses [Jest](https://jestjs.io/) for tests. Tests are located in the [test](test) directory. Test files have the following name: `<name>.test.js`.

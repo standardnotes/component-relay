@@ -137,6 +137,43 @@ describe('Component Relay', () => {
     expect(onReady).toBeCalledTimes(1)
   })
 
+  it('should provide the default locale before the component is ready when the host omits it', async () => {
+    const calls: string[] = []
+    componentRelay.deinit()
+    componentRelay = new ComponentRelay({
+      targetWindow: childWindow,
+      onLocaleChange: async (locale) => {
+        calls.push(`locale:${locale}`)
+      },
+      onReady: () => {
+        calls.push('ready')
+      },
+    })
+
+    await registerComponent(testSNApp, childWindow, testComponent)
+
+    expect(calls).toEqual(['locale:en_US', 'ready'])
+    expect(componentRelay.locale).toBe('en_US')
+  })
+
+  it('should notify a component when the host locale changes', async () => {
+    const onLocaleChange = jest.fn()
+    componentRelay.deinit()
+    componentRelay = new ComponentRelay({
+      targetWindow: childWindow,
+      onLocaleChange,
+    })
+    await registerComponent(testSNApp, childWindow, testComponent)
+
+    await (componentRelay as unknown as { handleMessage: (payload: unknown) => Promise<void> }).handleMessage({
+      action: 'locale-changed',
+      data: { locale: 'fr_FR' },
+    })
+
+    expect(onLocaleChange).toHaveBeenLastCalledWith('fr_FR')
+    expect(componentRelay.locale).toBe('fr_FR')
+  })
+
   it('should run onThemesChange callback when a theme is activated', async () => {
     expect.hasAssertions()
     const onThemesChange = jest.fn()

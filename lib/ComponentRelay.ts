@@ -20,15 +20,21 @@ import { CaretHandler, CaretRegistration, CaretRestoration, CaretTracker } from 
 import { createTextareaCaretHandler } from './textareaCaret'
 import { createCodeMirrorCaretHandler } from './codeMirrorCaret'
 import { ScrollContainer, ScrollContainerOptions, ScrollContainerRegistration } from './ScrollContainer'
+import { DEFAULT_LOCALE, Localization } from './Localization'
 import { c } from 'ttag'
 
 export type { CaretHandler, CaretRegistration } from './CaretTracker'
 export type { CodeMirrorEditor } from './codeMirrorCaret'
 export type { ScrollContainerOptions, ScrollContainerRegistration } from './ScrollContainer'
+export type { LocalizationOptions } from './Localization'
 
 const DEFAULT_COALLESED_SAVING_DELAY = 250
 
-type CaretMessageData = MessageData & {
+type RelayMessageData = MessageData & {
+  locale?: string
+}
+
+type CaretMessageData = RelayMessageData & {
   caretOffset?: number
   restoreCaret?: boolean
 }
@@ -61,6 +67,7 @@ export default class ComponentRelay {
   }
   private options: ComponentRelayOptions
   private params: Omit<ComponentRelayParams, 'options'>
+  private readonly localization?: Localization
 
   constructor(params: ComponentRelayParams) {
     if (!params || !params.targetWindow) {
@@ -84,12 +91,16 @@ export default class ComponentRelay {
     Logger.enabled = this.options.debug ?? false
 
     this.contentWindow = params.targetWindow
+    if (params.localization) {
+      this.localization = new Localization(this.contentWindow, params.localization)
+    }
     this.registerMessageHandler()
     this.registerKeyboardEventListeners()
     this.registerMouseEventListeners()
   }
 
   public deinit(): void {
+    this.localization?.dispose()
     this.caretTracker?.dispose()
     this.caretTracker = undefined
     this.caretRestoration = undefined
@@ -104,8 +115,11 @@ export default class ComponentRelay {
     this.sentMessages = []
     this.lastStreamedItem = undefined
     this.pendingSaveItems = undefined
+    clearTimeout(this.pendingSaveTimeout)
     this.pendingSaveTimeout = undefined
     this.pendingSaveParams = undefined
+    this.concernTimeouts.forEach((timeout) => clearTimeout(timeout))
+    this.concernTimeouts = []
 
     this.scrollContainer?.dispose()
     this.scrollContainer = undefined
@@ -277,6 +291,10 @@ export default class ComponentRelay {
         this.activateThemes(payload.data.themes)
         break
 
+      case ComponentAction.LocaleChanged:
+        void this.notifyLocaleChange((payload.data as RelayMessageData).locale ?? DEFAULT_LOCALE)
+        break
+
       case ComponentAction.ScrollToEnd:
         this.scrollContainer?.scrollToEnd((payload.data as { moveCaret?: boolean }).moveCaret === true)
         break
@@ -331,6 +349,9 @@ export default class ComponentRelay {
       (data as { handlesScrollToEndShortcut?: boolean }).handlesScrollToEndShortcut === true
     this.activateScrollContainer()
 
+    // Not awaited: translations are applied when they arrive so they never delay loading the note
+    void this.notifyLocaleChange(data.locale ?? DEFAULT_LOCALE)
+
     for (const message of this.messageQueue) {
       this.postMessage(message.action as ComponentAction, message.data, message.callback)
     }
@@ -346,6 +367,21 @@ export default class ComponentRelay {
 
     if (this.params.onReady) {
       this.params.onReady()
+    }
+  }
+
+  private async notifyLocaleChange(locale: string): Promise<void> {
+    if (locale === this.component.locale) {
+      return
+    }
+
+    this.component.locale = locale
+    void this.localization?.activate(locale)
+
+    try {
+      await this.params.onLocaleChange?.(locale)
+    } catch (error) {
+      Logger.error(`Unable to finish locale setup for '${locale}'`, error)
     }
   }
 
@@ -546,6 +582,13 @@ export default class ComponentRelay {
    */
   public get environment(): string | undefined {
     return this.component.environment
+  }
+
+  /**
+   * Gets the current locale supplied by the host application.
+   */
+  public get locale(): string | undefined {
+    return this.component.locale
   }
 
   /**

@@ -22,6 +22,7 @@ describe('Component Relay catalog loading', () => {
     fetch.mockReset()
     onLocaleApplied.mockClear()
     useLocale('en_US')
+    localeDocument.head.innerHTML = '<base href="https://example.com/editor/index.html">'
     localization = new Localization({ fetch, document: localeDocument } as unknown as Window, {
       ttag,
       catalogsBaseUrl: 'locales/',
@@ -50,6 +51,68 @@ describe('Component Relay catalog loading', () => {
     await localization.activate('pt_BR')
     expect(message()).toBe('Idioma')
     expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses fetch for editors served by the desktop extensions server', async () => {
+    localeDocument.head.innerHTML = '<base href="http://127.0.0.1:45653/components/editor/dist/index.html">'
+    fetch.mockResolvedValue(catalogResponse())
+    await localization.activate('pt_BR')
+
+    expect(fetch).toHaveBeenCalledWith('locales/pt_BR.json', expect.anything())
+    expect(message()).toBe('Idioma')
+  })
+
+  describe('file-based WebViews', () => {
+    const editorPath = 'file:///android_asset/Web.bundle/src/web-src/components/assets/editor/dist/'
+    let xhr: XMLHttpRequest
+
+    beforeEach(() => {
+      localeDocument.head.innerHTML = `<base href="${editorPath}index.html">`
+      xhr = new XMLHttpRequest()
+      jest.spyOn(xhr, 'open').mockImplementation(() => undefined)
+      jest.spyOn(xhr, 'send').mockImplementation(() => undefined)
+      jest.spyOn(window, 'XMLHttpRequest').mockImplementation(() => xhr)
+    })
+
+    it.each([0, 200])('loads the catalog relative to the editor with status %i', async (status) => {
+      jest.spyOn(xhr, 'status', 'get').mockReturnValue(status)
+      jest.spyOn(xhr, 'responseText', 'get').mockReturnValue(JSON.stringify(portugueseCatalog))
+      const activation = localization.activate('pt_BR')
+      expect(xhr.open).toHaveBeenCalledWith('GET', `${editorPath}locales/pt_BR.json`, true)
+      expect(xhr.send).toHaveBeenCalledTimes(1)
+      expect(fetch).not.toHaveBeenCalled()
+      xhr.dispatchEvent(new Event('load'))
+      await activation
+
+      expect(message()).toBe('Idioma')
+      expect(onLocaleApplied).toHaveBeenCalledWith('pt_BR')
+    })
+
+    it.each([
+      ['invalid JSON', 'load', 0, 'not JSON'],
+      ['a failed read', 'error', 0, ''],
+      ['an unsuccessful status', 'load', 404, JSON.stringify(portugueseCatalog)],
+    ] as const)('falls back to English for %s', async (_, event, status, text) => {
+      jest.spyOn(xhr, 'status', 'get').mockReturnValue(status)
+      jest.spyOn(xhr, 'responseText', 'get').mockReturnValue(text)
+      const activation = localization.activate('pt_BR')
+      expect(xhr.send).toHaveBeenCalledTimes(1)
+      xhr.dispatchEvent(new Event(event))
+      await activation
+
+      expect(onLocaleApplied).toHaveBeenCalledWith('en_US')
+    })
+
+    it('ignores a file that finishes loading after switching back to English', async () => {
+      jest.spyOn(xhr, 'responseText', 'get').mockReturnValue(JSON.stringify(portugueseCatalog))
+      const activation = localization.activate('pt_BR')
+      await localization.activate('en_US')
+      xhr.dispatchEvent(new Event('load'))
+      await activation
+
+      expect(message()).toBe('Language')
+      expect(onLocaleApplied.mock.calls).toEqual([['en_US']])
+    })
   })
 
   it('updates the relay’s translations even when the editor uses a separately bundled copy of ttag', async () => {

@@ -72,6 +72,12 @@ export class Localization {
     }
 
     const url = `${this.catalogsBaseUrl}/${locale}.json`
+    const catalogUrl = new URL(url, this.targetWindow.document.baseURI)
+    // Android WebView supports local assets through XMLHttpRequest but not fetch.
+    if (catalogUrl.protocol === 'file:') {
+      return loadFileCatalog(catalogUrl.href)
+    }
+
     const timeout = setTimeout(() => request.abort(), LOCALE_CHANGE_TIMEOUT_MS)
     try {
       const response = await this.targetWindow.fetch(url, { signal: request.signal })
@@ -83,4 +89,23 @@ export class Localization {
       clearTimeout(timeout)
     }
   }
+}
+
+async function loadFileCatalog(url: string): Promise<LocaleData> {
+  const text = await new Promise<string>((resolve, reject) => {
+    const request = new XMLHttpRequest()
+    request.open('GET', url, true)
+    request.responseType = 'text'
+    request.onload = () => {
+      const ok = request.status === 0 || (request.status >= 200 && request.status < 300)
+      if (!ok) {
+        reject(new Error(`Failed to load ${url}: HTTP ${request.status}`))
+        return
+      }
+      resolve(request.responseText)
+    }
+    request.onerror = () => reject(new Error(`Failed to load ${url}`))
+    request.send()
+  })
+  return JSON.parse(text)
 }
